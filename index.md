@@ -4,7 +4,7 @@ layout: homepage
 
 ## About Me
 
-Nice to meet you! I am a 4th-year undergraduate student at Nanjing University(NJU), and also a incoming 26 Fall Ph.D student in School of Artificial Intelligence at Shanghai Jiao Tong University (SJTU) and Shanghai AI Laboratory, advised by Prof. [Ning Ding](https://www.stingning.cn/) and Prof. [Bowen Zhou](https://web.ee.tsinghua.edu.cn/zhoubowen/zh_CN/index.htm). I am also fortunate to work closely with Dr. [Yafu Li](https://yafuly.github.io/), Dr. [Yun Luo](https://luoxiaoheics.github.io/), and Dr. [Ganqu Cui](https://cgq15.github.io/).
+Nice to meet you! I am a 26 Fall Ph.D student in School of Artificial Intelligence at Shanghai Jiao Tong University (SJTU), advised by Prof. [Ning Ding](https://www.stingning.cn/) and Prof. [Bowen Zhou](https://web.ee.tsinghua.edu.cn/zhoubowen/zh_CN/index.htm). I am also fortunate to work closely with Dr. [Yafu Li](https://yafuly.github.io/), Dr. [Yun Luo](https://luoxiaoheics.github.io/), and Dr. [Ganqu Cui](https://cgq15.github.io/).
 
 My research interests mainly focus on Reasoning and Efficiency of LLMs, such as Speculative Decoding, Multi-Token Prediction, and how to build strong reasoning systems via reinforcement learning. If you are interested in these topics, feel free to contact me!
 
