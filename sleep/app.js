@@ -1,5 +1,6 @@
 import { duration, levels, localDay, monthGrid, monthlyImage, parseClock, shiftMonth, sleepLevel, statistics, week } from "./calendar.js";
-import { CalendarStore, inviteLink, parseInvitation } from "./storage.js?v=2";
+import { CalendarStore, inviteLink, parseInvitation } from "./storage.js?v=3";
+import { issueDevicePacket, unlockDevicePacket } from "./devices.js?v=3";
 
 const $ = id => document.getElementById(id);
 const choices = [...$("choices").children];
@@ -29,6 +30,7 @@ function chooseRole() {
     if (!invitation) toast("邀请链接不完整，请让小香菇重新发送。");
   }
   $("hint").classList.toggle("invited", !!invitation);
+  $("connect").hidden = !!invitation;
   $("hint").textContent = invitation ? "收到小香菇的邀请，选择「小柠檬」查看共享月历。" : initialHint;
 }
 
@@ -266,7 +268,7 @@ function editNote() {
         <label for="memo">${icon("write")}仅自己可见</label>
         <button type="button" id="erase" class="text" aria-label="清空私人备注">清空</button>
       </div>
-      <textarea id="memo" rows="3" maxlength="1000" placeholder="只留给自己，保存在当前浏览器"></textarea>
+      <textarea id="memo" rows="3" maxlength="1000" placeholder="只留给自己，保存在当前设备"></textarea>
     </div>
     <div class="note-field">
       <div class="line">
@@ -274,7 +276,7 @@ function editNote() {
         <button type="button" id="erase-shared" class="text" aria-label="清空共享留言">清空</button>
       </div>
       <textarea id="shared-memo" rows="3" maxlength="300" placeholder="想对小柠檬说的话……"></textarea>
-      <p>${store.pair ? "保存后同步给小柠檬，清空并保存可移除这条留言。" : "同一浏览器切换角色可见，配对后会同步给小柠檬。"}</p>
+      <p>${store.pair ? "保存后同步给小柠檬，清空并保存可移除这条留言。" : "本机切换角色可见，配对后会同步给小柠檬。"}</p>
     </div>`, "保存", () => {
     const privateNote = $("memo").value.trim();
     const sharedNote = $("shared-memo").value.trim();
@@ -331,10 +333,73 @@ function interactions() {
   }
 }
 
+async function copyText(input, message) {
+  try {
+    await navigator.clipboard.writeText(input.value);
+    toast(message);
+  } catch {
+    input.focus();
+    input.select();
+    throw new Error("已选中内容，请长按复制，或使用 ⌘C / Ctrl+C。");
+  }
+}
+
+function pasteInvite() {
+  dialog("小柠檬 · 加入月历", `
+    <p>粘贴小香菇发来的完整邀请链接。只会获得查看、点赞和评论权限。</p>
+    <textarea id="paste-invite" aria-label="小柠檬邀请链接" rows="3" autocomplete="off" spellcheck="false"
+      placeholder="https://www.haodilei.top/sleep/#join=…"></textarea>`, "加入月历", () => {
+    const raw = $("paste-invite").value.replace(/\s/g, "");
+    const parsed = parseInvitation(raw.slice(raw.indexOf("#")));
+    if (!parsed) throw new Error("邀请链接不完整，请重新复制。");
+    invitation = parsed;
+    enter("lemon");
+  });
+}
+
+function addDevice() {
+  const owner = store;
+  dialog("小香菇 · 添加我的设备", `
+    <p>仅用于把自己的打卡权限添加到另一台设备。新设备也能查看和修改这份月历，私人备注仍只留在原设备。</p>
+    <p>请勿把设备密文和解锁码交给他人。给小柠檬请使用普通邀请链接。</p>`, "生成设备密文", async () => {
+    const form = $("form").onsubmit;
+    const { packet, pin } = await issueDevicePacket(owner);
+    if (!modal.open || store !== owner || $("form").onsubmit !== form) return false;
+    dialog("在自己的新设备上接入", `
+      <p>新设备首页点「接入小香菇原月历」。复制下方密文到新设备，再手动输入解锁码。请在 15 分钟内完成。</p>
+      <textarea id="device-packet" aria-label="设备密文" readonly rows="3" spellcheck="false"></textarea>
+      <p>解锁码仅在自己的设备上输入，不要与密文一起发送。</p>
+      <output id="device-pin"></output>`, "复制设备密文", async () => {
+      await copyText($("device-packet"), "设备密文已复制");
+      $("save").textContent = "已复制，再次复制";
+      return false;
+    });
+    $("device-packet").value = packet;
+    $("device-pin").textContent = pin;
+    $("cancel").textContent = "完成";
+    return false;
+  });
+}
+
+function connectOwner() {
+  dialog("小香菇 · 接入原月历", `
+    <p>先在原设备选择小香菇，进入「双人同步 → 添加我的设备」。没有配对时，先点「邀请小柠檬」创建月历。</p>
+    <label>设备密文<textarea id="device-packet" rows="3" autocomplete="off" spellcheck="false"
+      placeholder="请粘贴自己原设备生成的密文"></textarea></label>
+    <label>解锁码<input id="unlock-pin" type="password" maxlength="19" autocomplete="off" placeholder="原设备上的 16 位解锁码"></label>
+    <p>仅接入已同步的内容，不转移私人备注，也不会覆盖本机已有月历。</p>`, "接入月历", async () => {
+    const form = $("form").onsubmit;
+    const pair = await unlockDevicePacket($("device-packet").value, $("unlock-pin").value);
+    if (!modal.open || $("form").onsubmit !== form) return false;
+    CalendarStore.connectOwner(pair);
+    enter("mushroom");
+  });
+}
+
 function sharing() {
   if (store.role === "lemon") {
     if (!store.pair) {
-      dialog("如何同步", "<p>请小香菇在自己的月历左下角点「邀请小柠檬」，把生成的链接私发给你。打开邀请链接后选择「小柠檬」，就能看到同一份月历。</p><p>没有邀请时，评论和记录只在这台电脑的当前浏览器里可见。</p>", "");
+      dialog("如何同步", "<p>请小香菇点「邀请小柠檬」，把链接私发给你。回到首页选「粘贴小柠檬邀请」即可加入。</p><p>加入前的本地评论不会自动发给对方。</p>", "");
     } else {
       dialog("双人同步", "<p>已连接小香菇的月历。你可以查看睡眠时间、点赞和评论，不能修改打卡或查看私人备注。</p><p>记录和评论通过 MantleDB 加密同步。离线修改会保存在本机，恢复连接后自动重试。</p>", "立即同步", synchronize);
     }
@@ -343,7 +408,7 @@ function sharing() {
     dialog("邀请小柠檬", `
       <p>创建后，已有和今后的打卡、睡眠时间、标为「小柠檬可见」的留言、点赞和评论会加密后通过 MantleDB 同步。私人备注只留在本机。</p>
       <p>拿到邀请链接的人可以查看月历和评论，不能改打卡。请只私发给小柠檬。</p>
-      <p>请固定使用这个浏览器。清除网站数据会丢失本机记录和写入权限。</p>`, "创建邀请链接", async () => {
+      <p>清除网站或应用数据会丢失本机记录和写入权限。换设备前请先在「双人同步」中添加新设备。</p>`, "创建邀请链接", async () => {
       $("save").textContent = "正在创建…";
       try {
         await owner.invite();
@@ -360,26 +425,31 @@ function sharing() {
     });
   } else {
     dialog("双人同步", `
-      <p>把下面的链接私发给小柠檬。对方用电脑打开，选择「小柠檬」即可查看月历和评论。</p>
+      <p>把链接私发给小柠檬。电脑上打开链接并选择「小柠檬」，或在安卓 App 首页点「粘贴小柠檬邀请」。</p>
       <input id="share-link" readonly aria-label="小柠檬专属邀请链接">
       <p>请勿公开此链接。它不含你的打卡写入权限或私人备注。</p>
-      <button id="retry" type="button" class="text">立即同步</button>`, "复制邀请链接", async () => {
-      try {
-        await navigator.clipboard.writeText($("share-link").value);
-        toast("邀请链接已复制");
-      } catch {
-        $("share-link").select();
-        throw new Error("已选中链接，请按 ⌘C 或 Ctrl+C 复制。");
-      }
-    });
+      <div class="device-options">
+        <button id="retry" type="button">立即同步</button>
+        <button id="new-device" type="button">添加我的设备</button>
+      </div>`, "复制邀请链接", () => copyText($("share-link"), "邀请链接已复制"));
     $("share-link").value = inviteLink(store.pair);
     $("retry").onclick = () => { modal.close(); synchronize(); };
+    $("new-device").onclick = addDevice;
   }
 }
 
 async function report() {
   const month = selected.slice(0, 7);
   const image = monthlyImage(month, store.data().sleep);
+  if (window.SleepReport) {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => window.SleepReport.savePng(reader.result.split(",")[1]);
+      reader.onerror = () => toast("月报保存失败，请重试");
+      reader.readAsDataURL(await image);
+    } catch { toast("请更新系统 WebView 后再试。"); }
+    return;
+  }
   try {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
     toast("月报已复制，不含时间、备注和评论");
@@ -397,6 +467,8 @@ async function report() {
 
 $("mushroom").onclick = () => enter("mushroom");
 $("lemon").onclick = () => enter("lemon");
+$("join-lemon").onclick = pasteInvite;
+$("link-owner").onclick = connectOwner;
 $("switch").onclick = chooseRole;
 $("prev").onclick = () => select(shiftMonth(selected, -1));
 $("next").onclick = () => select(shiftMonth(selected, 1));
@@ -416,6 +488,12 @@ $("comment").onclick = $("feedback").onclick = interactions;
 $("report").onclick = report;
 $("share").onclick = sharing;
 $("dismiss").onclick = $("cancel").onclick = () => modal.close();
+modal.addEventListener("close", () => {
+  if (!modal.open) {
+    $("content").replaceChildren();
+    $("form").onsubmit = null;
+  }
+});
 window.addEventListener("storage", e => {
   if (e.key?.startsWith("sleep-plan:") && store) draw();
 });
