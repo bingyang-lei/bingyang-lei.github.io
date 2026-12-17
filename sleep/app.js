@@ -1,5 +1,5 @@
 import { duration, levels, localDay, monthGrid, monthlyImage, parseClock, shiftMonth, sleepLevel, statistics, week } from "./calendar.js";
-import { CalendarStore, inviteLink, parseInvitation } from "./storage.js";
+import { CalendarStore, inviteLink, parseInvitation } from "./storage.js?v=2";
 
 const $ = id => document.getElementById(id);
 const choices = [...$("choices").children];
@@ -19,6 +19,8 @@ function toast(message) {
 function chooseRole() {
   store = null;
   lastSync = 0;
+  $("content").replaceChildren();
+  $("form").onsubmit = null;
   $("plan").hidden = $("switch").hidden = $("toast").hidden = true;
   $("welcome").hidden = false;
   if (location.hash.startsWith("#join=")) {
@@ -71,7 +73,7 @@ function setStrip(id, value, hint) {
 
 function draw() {
   if (!store) return;
-  const { sleep, feedback, notes } = store.data();
+  const { sleep, feedback, notes, sharedNotes } = store.data();
   const month = selected.slice(0, 7);
   const { days, offset, rows } = monthGrid(month);
   const author = store.role === "mushroom";
@@ -88,12 +90,17 @@ function draw() {
   for (let i = 0; i < offset; i++) grid.append(document.createElement("span"));
   for (const day of days) {
     const status = levels[sleep[day]?.level];
+    const liked = feedback[day]?.like;
+    const commented = feedback[day]?.comments.length > 0;
+    const shared = sharedNotes[day];
     const btn = document.createElement("button");
     btn.type = "button";
     btn.disabled = day > today;
     btn.dataset.day = day;
     btn.setAttribute("aria-pressed", day === selected);
-    btn.setAttribute("aria-label", `${dayText(day)}，${status?.name || "未打卡"}${feedback[day] ? "，有互动" : ""}`);
+    const markers = [liked && "小柠檬点赞", commented && "小柠檬评论", shared && "小香菇留言", author && notes[day] && "私人备注"].filter(Boolean);
+    btn.setAttribute("aria-label", [dayText(day), status?.name || "未打卡", ...markers].join("，"));
+    if (markers.length) btn.title = markers.join(" · ");
     if (day === today) btn.setAttribute("aria-current", "date");
     if (status) {
       btn.classList.add("recorded", status.color);
@@ -101,7 +108,8 @@ function draw() {
     }
     btn.append(String(+day.slice(-2)));
     if (author && notes[day]) btn.classList.add("marked");
-    if (feedback[day]) btn.insertAdjacentHTML("beforeend", '<svg class="reply" aria-hidden="true"><use href="#heart"/></svg>');
+    if (liked) btn.insertAdjacentHTML("beforeend", '<svg class="reply" aria-hidden="true"><use href="#heart"/></svg>');
+    if (commented || shared) btn.insertAdjacentHTML("beforeend", '<svg class="chat" aria-hidden="true"><use href="#bubble"/></svg>');
     grid.append(btn);
   }
   if (focused) grid.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
@@ -125,12 +133,16 @@ function draw() {
   setStrip("time", label, author ? "点击填写入睡和起床时间" : "小香菇还没有填写具体时间");
   $("note").hidden = !author;
   $("comment").hidden = author;
-  setStrip("note", author && notes[selected], "点击添加备注");
-  setStrip("comment", reply?.comments.at(-1), "点击给小香菇写评论");
+  const shared = sharedNotes[selected];
+  const preview = shared ? `给小柠檬：${shared}` : notes[selected] && `仅自己：${notes[selected]}`;
+  setStrip("note", author && preview, "写给小柠檬，或只留给自己");
+  $("comment").querySelector("strong").textContent = shared ? "小香菇说" : "我的评论";
+  setStrip("comment", shared || reply?.comments.at(-1), "点击给小香菇写评论");
   $("share").textContent = store.pair ? "双人同步" : author ? "邀请小柠檬" : "如何同步";
-  $("feedback").classList.toggle("active", !!reply);
-  const count = days.filter(d => feedback[d]).length;
-  $("feedback").querySelector("span").textContent = author ? `监督者互动${count ? "  " + count : ""}` : "点赞和评论";
+  $("feedback").classList.toggle("active", !!reply?.like);
+  $("feedback").querySelector("use").setAttribute("href", reply?.like ? "#heart" : "#bubble");
+  const count = days.filter(d => feedback[d] || sharedNotes[d]).length;
+  $("feedback").querySelector("span").textContent = author ? `双人互动${count ? "  " + count : ""}` : "点赞和评论";
 }
 
 function synchronize() {
@@ -164,14 +176,15 @@ function synchronize() {
 }
 
 function commit(value, message, channel) {
+  let sync;
   try {
-    store.save(selected, value, channel);
+    sync = store.save(selected, value, channel);
   } catch {
     throw new Error("未保存，请检查本机存储空间或浏览器权限。");
   }
   draw();
   toast(store.role === "lemon" && !store.pair ? `${message}（仅本机）` : message);
-  if (channel !== "notes") synchronize();
+  if (sync) synchronize();
 }
 
 function dialog(title, html, action, submit) {
@@ -246,26 +259,42 @@ function editTimes() {
 
 function editNote() {
   if (store.role !== "mushroom") return;
-  dialog(`${dayText(selected)}晚  ·  特殊备注`, `
-    <p>备注仅保存在这台电脑的当前浏览器里，不分享给小柠檬。</p>
-    <textarea id="memo" rows="5" maxlength="1000" aria-label="特殊备注" placeholder="比如，今晚喝了咖啡，有点睡不着……"></textarea>
-    <button type="button" id="erase" class="text">清空内容</button>`, "保存备注", () => {
-    const value = $("memo").value.trim();
-    commit(value || null, value ? "备注已保存" : "备注已清空", "notes");
+  const { notes, sharedNotes } = store.data();
+  dialog(`${dayText(selected)}晚  ·  留言与备注`, `
+    <div class="note-field">
+      <div class="line">
+        <label for="memo">${icon("write")}仅自己可见</label>
+        <button type="button" id="erase" class="text" aria-label="清空私人备注">清空</button>
+      </div>
+      <textarea id="memo" rows="3" maxlength="1000" placeholder="只留给自己，保存在当前浏览器"></textarea>
+    </div>
+    <div class="note-field">
+      <div class="line">
+        <label for="shared-memo">${icon("bubble")}小柠檬可见</label>
+        <button type="button" id="erase-shared" class="text" aria-label="清空共享留言">清空</button>
+      </div>
+      <textarea id="shared-memo" rows="3" maxlength="300" placeholder="想对小柠檬说的话……"></textarea>
+      <p>${store.pair ? "保存后同步给小柠檬，清空并保存可移除这条留言。" : "同一浏览器切换角色可见，配对后会同步给小柠檬。"}</p>
+    </div>`, "保存", () => {
+    const privateNote = $("memo").value.trim();
+    const sharedNote = $("shared-memo").value.trim();
+    commit({ privateNote, sharedNote }, "留言与备注已保存", "notes");
   });
-  $("memo").value = store.data().notes[selected] || "";
+  $("memo").value = notes[selected] || "";
+  $("shared-memo").value = sharedNotes[selected] || "";
   $("erase").onclick = () => { $("memo").value = ""; $("memo").focus(); };
+  $("erase-shared").onclick = () => { $("shared-memo").value = ""; $("shared-memo").focus(); };
   $("memo").focus();
 }
 
 function interactions() {
   const supervisor = store.role === "lemon";
-  const { feedback } = store.data();
+  const { feedback, sharedNotes } = store.data();
   const current = feedback[selected];
   let like = !!current?.like;
   const show = supervisor ? [selected] : monthGrid(selected.slice(0, 7)).days
-    .filter(d => feedback[d]).sort((a, b) => a === selected ? -1 : b === selected ? 1 : b.localeCompare(a));
-  const title = supervisor ? `${dayText(selected)}晚  ·  点赞和评论` : `监督者互动  ·  ${monthText(selected)}`;
+    .filter(d => feedback[d] || sharedNotes[d]).sort((a, b) => a === selected ? -1 : b === selected ? 1 : b.localeCompare(a));
+  const title = supervisor ? `${dayText(selected)}晚  ·  点赞和评论` : `双人互动  ·  ${monthText(selected)}`;
   dialog(title, `
     <div id="messages"></div>
     ${supervisor ? `<button id="like" type="button">${icon("heart")}<span></span></button>
@@ -278,16 +307,19 @@ function interactions() {
     if (new TextEncoder().encode(JSON.stringify(comments)).length > 1300) throw new Error("这晚的评论太长了，请精简一下。");
     commit(like || comments.length ? { like, comments } : null, text ? "评论已保存" : like ? "已点赞" : "已取消点赞");
   } : null);
-  for (const date of show) {
-    const reply = feedback[date];
-    if (!reply) continue;
+  function addMessage(date, sender, text) {
     const item = document.createElement("article");
     const label = document.createElement("b");
-    label.textContent = `${dayText(date)}晚  ·  小柠檬${reply.like ? "  ♥ 点赞" : ""}`;
-    item.append(label, reply.comments.join("\n"));
+    label.textContent = `${dayText(date)}晚  ·  ${sender}`;
+    item.append(label, text);
     $("messages").append(item);
   }
-  if (!supervisor && !show.length) $("messages").textContent = "这个月还没有收到小柠檬的点赞或评论。";
+  for (const date of show) {
+    const reply = feedback[date];
+    if (sharedNotes[date]) addMessage(date, "小香菇", sharedNotes[date]);
+    if (reply) addMessage(date, reply.like ? "小柠檬  ♥ 点赞" : "小柠檬", reply.comments.join("\n"));
+  }
+  if (!supervisor && !show.length) $("messages").textContent = "这个月还没有留言、点赞或评论。";
   if (supervisor) {
     function mark() {
       $("like").setAttribute("aria-pressed", like);
@@ -309,7 +341,7 @@ function sharing() {
   } else if (!store.pair) {
     const owner = store;
     dialog("邀请小柠檬", `
-      <p>创建后，已有和今后的打卡、睡眠时间、点赞和评论会在浏览器里加密，再通过 MantleDB 同步。私人备注只留在本机。</p>
+      <p>创建后，已有和今后的打卡、睡眠时间、标为「小柠檬可见」的留言、点赞和评论会加密后通过 MantleDB 同步。私人备注只留在本机。</p>
       <p>拿到邀请链接的人可以查看月历和评论，不能改打卡。请只私发给小柠檬。</p>
       <p>请固定使用这个浏览器。清除网站数据会丢失本机记录和写入权限。</p>`, "创建邀请链接", async () => {
       $("save").textContent = "正在创建…";

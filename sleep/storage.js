@@ -79,6 +79,9 @@ async function open(key, context, box) {
 
 function valid(channel, value) {
   if (value === null) return true;
+  if (channel === "sharedNotes") {
+    return typeof value === "string" && value.length <= 300 && encode(JSON.stringify(value)).length <= 1200;
+  }
   if (channel === "sleep") {
     const { level, bed, wake } = value;
     if (![0, 1, 2].includes(level)) return false;
@@ -102,17 +105,31 @@ export class CalendarStore {
   }
 
   data() {
-    return read(this.scope, { notes: {}, sleep: {}, feedback: {}, pending: {} });
+    // Existing v1 notes stay private. Only new, explicitly shared text can be uploaded.
+    return { sharedNotes: {}, ...read(this.scope, { notes: {}, sleep: {}, feedback: {}, pending: {} }) };
   }
 
   save(day, value, channel = this.channel) {
-    const note = channel === "notes" && this.role === "mushroom";
-    if (!note && (channel !== this.channel || !valid(channel, value))) throw new Error("无法保存这条记录");
     const data = this.data();
-    if (value === null) delete data[channel][day];
-    else data[channel][day] = value;
-    if (!note && this.pair) data.pending[`${channel}/${day}`] = crypto.randomUUID();
+    let sync = !!this.pair;
+    if (channel === "notes" && this.role === "mushroom") {
+      const { privateNote, sharedNote } = value;
+      if (typeof privateNote !== "string" || typeof sharedNote !== "string" || !valid("sharedNotes", sharedNote)) {
+        throw new Error("无法保存留言");
+      }
+      sync = sync && sharedNote !== (data.sharedNotes[day] || "");
+      if (privateNote) data.notes[day] = privateNote;
+      else delete data.notes[day];
+      if (sharedNote) data.sharedNotes[day] = sharedNote;
+      else delete data.sharedNotes[day];
+    } else {
+      if (channel !== this.channel || !valid(channel, value)) throw new Error("无法保存这条记录");
+      if (value === null) delete data[channel][day];
+      else data[channel][day] = value;
+    }
+    if (sync) data.pending[`${this.channel}/${day}`] = crypto.randomUUID();
     write(this.scope, data);
+    return sync;
   }
 
   async invite() {
@@ -125,6 +142,7 @@ export class CalendarStore {
     for (const channel of channels) {
       for (const day of Object.keys(data[channel])) data.pending[`${channel}/${day}`] = crypto.randomUUID();
     }
+    for (const day of Object.keys(data.sharedNotes)) data.pending[`sleep/${day}`] = crypto.randomUUID();
     write(this.scope, data);
     write("pair", pair);
     this.pair = pair;
@@ -137,12 +155,19 @@ export class CalendarStore {
     if (!writeKey) throw new Error("没有该角色的写入权限");
     const path = `${id}/${month}`;
     const changes = Object.keys(snapshot.pending).filter(name => name.startsWith(`${channel}/${month}-`));
+    const existing = await request(path, "GET", writeKey);
     const body = {};
     for (const name of changes) {
       const day = name.split("/")[1];
-      body[day.slice(-2)] = await seal(key, `${id}/${day}`, snapshot[channel][day] ?? null);
+      const suffix = day.slice(-2);
+      body[suffix] = await seal(key, `${id}/${day}`, snapshot[channel][day] ?? null);
+      // Separate fields let older clients ignore messages and keep check-ins independent.
+      // An encrypted null withdraws an earlier message from the other browser's cache.
+      const field = `note-${suffix}`;
+      if (channel === "sleep" && (snapshot.sharedNotes[day] || existing?.[field])) {
+        body[field] = await seal(key, `${id}/note-${day}`, snapshot.sharedNotes[day] ?? null);
+      }
     }
-    const existing = await request(path, "GET", writeKey);
     await request(path, existing ? "PATCH" : "POST", writeKey, body);
     // Only ciphertext is readable. Readers never receive the other channel's write key.
     await request(`visibility/${path}`, "PUT", writeKey, { public_read: true });
@@ -157,19 +182,21 @@ export class CalendarStore {
     const id = this.pair[channel];
     const result = await request(`${id}/${month}`);
     if (!result) return;
-    const changes = {};
+    const changes = [];
     for (const [suffix, box] of Object.entries(result)) {
-      if (!/^(0[1-9]|[12]\d|3[01])$/.test(suffix)) continue;
-      const day = `${month}-${suffix}`;
-      const value = await open(key, `${id}/${day}`, box);
-      if (!valid(channel, value)) throw new Error("同步记录格式错误");
-      changes[day] = value;
+      const match = /^(note-)?(0[1-9]|[12]\d|3[01])$/.exec(suffix);
+      if (!match || (match[1] && channel !== "sleep")) continue;
+      const day = `${month}-${match[2]}`;
+      const field = match[1] ? "sharedNotes" : channel;
+      const value = await open(key, `${id}/${match[1] || ""}${day}`, box);
+      if (!valid(field, value)) throw new Error("同步记录格式错误");
+      changes.push({ day, field, value });
     }
     const current = this.data();
-    for (const [day, value] of Object.entries(changes)) {
+    for (const { day, field, value } of changes) {
       if (current.pending[`${channel}/${day}`]) continue;
-      if (value === null) delete current[channel][day];
-      else current[channel][day] = value;
+      if (value === null) delete current[field][day];
+      else current[field][day] = value;
     }
     if (JSON.stringify(current) !== JSON.stringify(this.data())) write(this.scope, current);
   }

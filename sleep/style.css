@@ -147,7 +147,11 @@ nav { height: 57px; display: flex; align-items: center; padding: 0 24px 1px 26px
   font-weight: 700;
 }
 #days svg { position: absolute; width: 14px; height: 14px; left: 5px; }
-#days .reply { left: 6px; bottom: 2px; width: 11px; height: 11px; color: #b52a54; }
+#days button:has(.reply, .chat) { padding-bottom: 6px; }
+#days.six button:has(.reply, .chat) { padding-bottom: 9px; }
+#days .reply, #days .chat { bottom: 2px; width: 12px; height: 12px; }
+#days .reply { left: 6px; color: #b52a54; }
+#days .chat { left: auto; right: 6px; color: #5742a5; }
 #days .marked::before, #days [aria-current="date"]::after {
   content: "";
   position: absolute;
@@ -186,6 +190,7 @@ nav { height: 57px; display: flex; align-items: center; padding: 0 24px 1px 26px
   text-overflow: ellipsis;
 }
 .strip span.empty { color: var(--muted); font-weight: 400; }
+.strip strong { font-weight: inherit; }
 .strip svg:last-child { width: 15px; }
 .strip:disabled svg:last-child { visibility: hidden; }
 #time span:not(.empty) { font-weight: 650; }
@@ -221,6 +226,11 @@ dialog input, dialog textarea {
   margin-top: 8px;
 }
 dialog textarea { resize: vertical; min-height: 84px; }
+.note-field { margin-top: 10px; }
+.note-field label { display: inline-flex; align-items: center; gap: 6px; }
+.note-field label[for="shared-memo"] { color: var(--purple); }
+.note-field textarea { margin-top: 2px; }
+.note-field p { margin: 8px 0 0; }
 .inline { gap: 20px; }
 .inline label { flex: 1; min-width: 0; }
 .inline input { height: 58px; text-align: center; color: var(--ink); font-weight: 700; font-size: 22px; }
