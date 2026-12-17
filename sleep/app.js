@@ -1,13 +1,11 @@
 import { duration, levels, localDay, monthGrid, monthlyImage, parseClock, shiftMonth, sleepLevel, statistics, week } from "./calendar.js";
-import { CalendarStore, inviteLink, parseInvitation } from "./storage.js?v=3";
-import { issueDevicePacket, unlockDevicePacket } from "./devices.js?v=3";
+import { Account, loginSlot, signIn } from "./accounts.js?v=4";
 
 const $ = id => document.getElementById(id);
 const choices = [...$("choices").children];
 const modal = $("modal");
 const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
-const initialHint = $("hint").textContent;
-let invitation, store, today = localDay(), selected = localDay(-1);
+let account, store, registering = false, today = localDay(), selected = localDay(-1);
 let toastTimer, syncTask, syncAgain, lastSync = 0;
 
 function toast(message) {
@@ -17,46 +15,118 @@ function toast(message) {
   toastTimer = setTimeout(() => { $("toast").hidden = true; }, 3200);
 }
 
-function chooseRole() {
-  store = null;
-  lastSync = 0;
+function clearDialog() {
+  if (modal.open) modal.close();
   $("content").replaceChildren();
   $("form").onsubmit = null;
-  $("plan").hidden = $("switch").hidden = $("toast").hidden = true;
-  $("welcome").hidden = false;
-  if (location.hash.startsWith("#join=")) {
-    invitation = parseInvitation(location.hash);
-    history.replaceState(null, "", location.pathname);
-    if (!invitation) toast("邀请链接不完整，请让小香菇重新发送。");
-  }
-  $("hint").classList.toggle("invited", !!invitation);
-  $("connect").hidden = !!invitation;
-  $("hint").textContent = invitation ? "收到小香菇的邀请，选择「小柠檬」查看共享月历。" : initialHint;
 }
 
-function enter(role) {
+function resetView() {
+  account?.clearRemote();
+  clearDialog();
+  store = null;
+  lastSync = 0;
+  $("plan").hidden = $("switch").hidden = $("toast").hidden = $("welcome").hidden = true;
+  $("days").replaceChildren();
+  for (const strip of ["time", "note", "comment", "feedback"]) $(strip).querySelector("span").textContent = "";
+  for (const value of document.querySelectorAll("#stats b")) value.textContent = "—";
+  $("sync").textContent = $("state").textContent = $("hint").textContent = "";
+  $("dialog-title").textContent = $("warning").textContent = "";
+  for (const choice of choices) choice.setAttribute("aria-pressed", false);
+}
+
+function authMode(create) {
+  registering = create;
+  $("auth-title").textContent = create ? "注册早睡计划" : "登录早睡计划";
+  $("login").textContent = create ? "注册并登录" : "登录";
+  $("register").textContent = create ? "已有账号？登录" : "没有账号？注册";
+  $("repeat-label").hidden = !create;
+  $("repeat").required = create;
+  $("password").autocomplete = create ? "new-password" : "current-password";
+  $("repeat").value = $("password").value = $("auth-error").textContent = "";
+  $("auth-hint").textContent = create ? "请保管好密码。月历在本机加密，忘记密码无法找回。"
+    : "在此设备保持登录。使用公共电脑时请在离开前退出。";
+}
+
+function showLogin(message = "") {
+  resetView();
+  account = null;
+  $("auth").hidden = false;
+  $("login-form").reset();
+  authMode(false);
+  $("auth-error").textContent = message;
+}
+
+function accountInfo() {
+  const peer = account.partner;
+  $("lemon").disabled = $("pair").disabled = false;
+  $("hint").textContent = `${account.name} · ${peer ? "已绑定 " + peer.name : "未绑定，可单独记录睡眠"}`;
+  $("pair").textContent = peer ? "管理绑定" : "绑定伙伴";
+  $("lemon-hint").textContent = peer ? "查看对方月历和评论" : "绑定后查看对方月历";
+  const legacy = account.legacy();
+  $("import-old").hidden = !legacy || legacy.imported;
+}
+
+function chooseRole() {
+  resetView();
+  $("auth").hidden = true;
+  $("welcome").hidden = false;
+  accountInfo();
+  synchronize();
+}
+
+function explain(error) {
+  if (error instanceof TypeError || error.name === "TimeoutError") return "连接失败，请检查网络后重试。";
+  return error.message;
+}
+
+function expired(active, error) {
+  if (!active || active !== account) return true;
+  if (error.status !== 401) return false;
+  active.forget();
+  showLogin("登录已失效，请重新登录。");
+  return true;
+}
+
+$("register").onclick = () => authMode(!registering);
+$("login-form").onsubmit = async event => {
+  event.preventDefault();
+  $("login").disabled = $("register").disabled = true;
+  $("auth-error").textContent = "";
   try {
-    store = new CalendarStore(role, invitation);
-    store.data();
-  } catch {
-    store = null;
-    return toast("无法读取本机记录，请检查浏览器的网站存储权限。");
+    if (registering && $("repeat").value !== $("password").value) throw new Error("两次输入的密码不一致。");
+    account = await signIn($("username").value, $("password").value, registering);
+    $("login-form").reset();
+    chooseRole();
+    if (!$("import-old").hidden) offerImport();
+  } catch (error) {
+    $("auth-error").textContent = explain(error);
+  } finally {
+    $("login").disabled = $("register").disabled = false;
   }
-  if (role === "lemon") invitation = null;
+};
+
+function enter(role) {
+  if (!account) return;
+  if (role === "lemon" && !account.partner) return sharing();
+  resetView();
+  const active = account;
+  store = { role, data: () => active.data(role) };
   $("identity").textContent = role === "lemon" ? "小柠檬" : "小香菇";
   $("plan").hidden = $("switch").hidden = false;
   $("welcome").hidden = true;
   today = localDay();
   $("sync").classList.remove("error");
-  $("sync").textContent = role === "lemon" ? "仅本机 · 尚未配对" : "凌晨入睡记在前一晚";
+  $("sync").textContent = "正在同步…";
   select(localDay(-1));
 }
 
 function select(day) {
   const changed = selected.slice(0, 7) !== day.slice(0, 7);
+  if (changed) account.clearRemote();
   selected = day > today ? today : day;
   draw();
-  if (store.pair && (changed || !lastSync)) synchronize();
+  if (changed || !lastSync) synchronize();
 }
 
 function monthText(month) {
@@ -140,7 +210,10 @@ function draw() {
   setStrip("note", author && preview, "写给小柠檬，或只留给自己");
   $("comment").querySelector("strong").textContent = shared ? "小香菇说" : "我的评论";
   setStrip("comment", shared || reply?.comments.at(-1), "点击给小香菇写评论");
-  $("share").textContent = store.pair ? "双人同步" : author ? "邀请小柠檬" : "如何同步";
+  $("share").textContent = account.partner ? "管理绑定" : "绑定伙伴";
+  $("comment").disabled = !author && !account.live;
+  $("feedback").disabled = !author && !account.live;
+  $("report").disabled = !author && !account.live;
   $("feedback").classList.toggle("active", !!reply?.like);
   $("feedback").querySelector("use").setAttribute("href", reply?.like ? "#heart" : "#bubble");
   const count = days.filter(d => feedback[d] || sharedNotes[d]).length;
@@ -148,26 +221,50 @@ function draw() {
 }
 
 function synchronize() {
-  if (!store?.pair) return;
+  if (!account || document.hidden) return;
   if (syncTask) {
     syncAgain = true;
     return;
   }
-  const active = store;
-  const dirty = Object.keys(active.data().pending).length > 0;
+  const active = account, view = store;
+  const month = selected.slice(0, 7);
+  const before = account.partner?.bond;
+  const dirty = Object.keys(active.mine().pending).length > 0;
   if (dirty || !lastSync || $("sync").classList.contains("error")) {
     $("sync").textContent = dirty ? "已存本机 · 同步中" : "正在同步…";
   }
   lastSync = Date.now();
-  syncTask = active.sync(selected.slice(0, 7)).then(() => {
-    if (store !== active) return;
+  const load = view ? active.month(month, view.role) : active.flush().then(() => active.status());
+  syncTask = load.then(updated => {
+    if (account !== active || store !== view || document.hidden || month !== selected.slice(0, 7)) return;
+    if (view && !updated) return;
+    if (before !== active.partner?.bond) {
+      if (before || $("invite-code") || $("invitation") || $("inviter-name")) clearDialog();
+      toast(active.partner ? `已与 ${active.partner.name} 绑定` : "双向绑定已解除，个人记录已保留。");
+    }
+    accountInfo();
+    if (!view) return;
     $("sync").classList.remove("error");
-    $("sync").textContent = "已同步 · 凌晨记前一晚";
+    $("sync").textContent = view.role === "lemon" ? `查看 ${active.partner.name}` : "已同步 · 凌晨记前一晚";
     draw();
-  }).catch(() => {
-    if (store !== active) return;
+  }).catch(error => {
+    if (expired(active, error) || store !== view || month !== selected.slice(0, 7)) return;
+    active.clearRemote();
+    if (error.status === 409) {
+      active.partner = null;
+      chooseRole();
+      toast("绑定已变化，正在刷新。");
+      return;
+    }
+    if (!view) {
+      $("hint").textContent = `${active.name} · 暂时离线，仅可查看自己的本机记录`;
+      $("lemon").disabled = $("pair").disabled = true;
+      return;
+    }
+    if (view.role === "lemon" || $("messages")) clearDialog();
     $("sync").classList.add("error");
-    $("sync").textContent = dirty ? "已存本机 · 待同步" : "同步失败 · 显示缓存";
+    $("sync").textContent = view.role === "lemon" ? "离线 · 暂不可见" : dirty ? "已存本机 · 待同步" : "同步失败 · 显示本机";
+    draw();
   }).finally(() => {
     syncTask = null;
     if (syncAgain) {
@@ -178,15 +275,15 @@ function synchronize() {
 }
 
 function commit(value, message, channel) {
-  let sync;
+  if (store?.role !== "mushroom") throw new Error("只能修改自己的记录。");
   try {
-    sync = store.save(selected, value, channel);
+    account.save(selected, value, channel);
   } catch {
     throw new Error("未保存，请检查本机存储空间或浏览器权限。");
   }
   draw();
-  toast(store.role === "lemon" && !store.pair ? `${message}（仅本机）` : message);
-  if (sync) synchronize();
+  toast(message);
+  synchronize();
 }
 
 function dialog(title, html, action, submit) {
@@ -194,20 +291,25 @@ function dialog(title, html, action, submit) {
   $("content").innerHTML = html;
   $("warning").textContent = "";
   $("save").textContent = action;
+  $("save").classList.remove("danger");
   $("save").disabled = false;
   $("save").hidden = !submit;
   $("cancel").textContent = submit ? "取消" : "关闭";
   $("form").onsubmit = async event => {
     event.preventDefault();
     if (!submit || $("save").disabled) return;
+    const active = account, form = $("form").onsubmit;
     $("save").disabled = true;
     $("warning").textContent = "";
     try {
-      if (await submit() !== false) modal.close();
+      if (await submit() !== false && form === $("form").onsubmit) modal.close();
     } catch (err) {
-      $("warning").textContent = err.message;
+      if (!expired(active, err) && form === $("form").onsubmit) {
+        $("warning").textContent = explain(err);
+        if (err.status === 409) synchronize();
+      }
     } finally {
-      $("save").disabled = false;
+      if (form === $("form").onsubmit) $("save").disabled = false;
     }
   };
   if (!modal.open) modal.showModal();
@@ -276,7 +378,7 @@ function editNote() {
         <button type="button" id="erase-shared" class="text" aria-label="清空共享留言">清空</button>
       </div>
       <textarea id="shared-memo" rows="3" maxlength="300" placeholder="想对小柠檬说的话……"></textarea>
-      <p>${store.pair ? "保存后同步给小柠檬，清空并保存可移除这条留言。" : "本机切换角色可见，配对后会同步给小柠檬。"}</p>
+      <p>${account.partner ? "对方可见，清空并保存即可移除。" : "绑定后，伙伴可查看这里的历史留言。"}</p>
     </div>`, "保存", () => {
     const privateNote = $("memo").value.trim();
     const sharedNote = $("shared-memo").value.trim();
@@ -291,6 +393,8 @@ function editNote() {
 
 function interactions() {
   const supervisor = store.role === "lemon";
+  const bond = account.partner?.bond;
+  const version = account.live?.versions[selected] || 0;
   const { feedback, sharedNotes } = store.data();
   const current = feedback[selected];
   let like = !!current?.like;
@@ -301,13 +405,15 @@ function interactions() {
     <div id="messages"></div>
     ${supervisor ? `<button id="like" type="button">${icon("heart")}<span></span></button>
       <textarea id="message" rows="3" maxlength="300" aria-label="评论" placeholder="给小香菇写一句鼓励吧……"></textarea>` : ""}`,
-  supervisor ? "发送" : "", supervisor ? () => {
+  supervisor ? "发送" : "", supervisor ? async () => {
     const text = $("message").value.trim();
     const comments = [...(store.data().feedback[selected]?.comments || [])];
     if (!text && like === !!current?.like) throw new Error("请写下评论或点个赞。");
     if (text) comments.push(text);
     if (new TextEncoder().encode(JSON.stringify(comments)).length > 1300) throw new Error("这晚的评论太长了，请精简一下。");
-    commit(like || comments.length ? { like, comments } : null, text ? "评论已保存" : like ? "已点赞" : "已取消点赞");
+    await account.react(selected, like || comments.length ? { like, comments } : null, bond, version);
+    toast(text ? "评论已发送" : like ? "已点赞" : "已取消点赞");
+    synchronize();
   } : null);
   function addMessage(date, sender, text) {
     const item = document.createElement("article");
@@ -344,98 +450,102 @@ async function copyText(input, message) {
   }
 }
 
-function pasteInvite() {
-  dialog("小柠檬 · 加入月历", `
-    <p>粘贴小香菇发来的完整邀请链接。只会获得查看、点赞和评论权限。</p>
-    <textarea id="paste-invite" aria-label="小柠檬邀请链接" rows="3" autocomplete="off" spellcheck="false"
-      placeholder="https://www.haodilei.top/sleep/#join=…"></textarea>`, "加入月历", () => {
-    const raw = $("paste-invite").value.replace(/\s/g, "");
-    const parsed = parseInvitation(raw.slice(raw.indexOf("#")));
-    if (!parsed) throw new Error("邀请链接不完整，请重新复制。");
-    invitation = parsed;
-    enter("lemon");
+const sharingNotice = `<p>绑定后可互看过去和今后的打卡、睡眠时间和共享留言，也能点赞、评论。你们各自的月历不会合并。私人备注仅在自己的原设备可见。</p>`;
+
+function offerImport() {
+  const record = account.legacy();
+  if (!record) return;
+  dialog("导入本机旧版记录", `
+    <p>本机留有 ${record.days} 晚的旧版小香菇记录。请确认它们属于当前账号 <b id="import-name"></b>。</p>
+    <p>导入本机已有的打卡和共享留言，账号已有的同项记录优先。私人备注仅保留在本机，不导入旧伙伴和互动。</p>
+    <p>原始数据保留，旧链接不会获得新账号的访问权。请在旧版主设备上操作。</p>`, "确认导入", async () => {
+    await account.importLegacy();
+    accountInfo();
+    toast("旧记录已导入，请进入自己的月历查看");
   });
+  $("import-name").textContent = account.name;
+  $("cancel").textContent = "稍后再说";
 }
 
-function addDevice() {
-  const owner = store;
-  dialog("小香菇 · 添加我的设备", `
-    <p>仅用于把自己的打卡权限添加到另一台设备。新设备也能查看和修改这份月历，私人备注仍只留在原设备。</p>
-    <p>请勿把设备密文和解锁码交给他人。给小柠檬请使用普通邀请链接。</p>`, "生成设备密文", async () => {
+function issueInvite() {
+  dialog("生成一次性邀请码", sharingNotice + `
+    <p>邀请码 15 分钟有效，第一位确认的账号将成为你唯一的伙伴。请只发给本人，重新生成会让旧码失效。</p>`,
+  "生成邀请码", async () => {
     const form = $("form").onsubmit;
-    const { packet, pin } = await issueDevicePacket(owner);
-    if (!modal.open || store !== owner || $("form").onsubmit !== form) return false;
-    dialog("在自己的新设备上接入", `
-      <p>新设备首页点「接入小香菇原月历」。复制下方密文到新设备，再手动输入解锁码。请在 15 分钟内完成。</p>
-      <textarea id="device-packet" aria-label="设备密文" readonly rows="3" spellcheck="false"></textarea>
-      <p>解锁码仅在自己的设备上输入，不要与密文一起发送。</p>
-      <output id="device-pin"></output>`, "复制设备密文", async () => {
-      await copyText($("device-packet"), "设备密文已复制");
-      $("save").textContent = "已复制，再次复制";
-      return false;
-    });
-    $("device-packet").value = packet;
-    $("device-pin").textContent = pin;
-    $("cancel").textContent = "完成";
+    const code = await account.invite();
+    if (!modal.open || form !== $("form").onsubmit) return false;
+    dialog("请把邀请码私发给伙伴", `
+      <p>对方登录自己的账号，在「绑定伙伴」中粘贴邀请码。请勿公开此码。</p>
+      <input id="invite-code" readonly aria-label="一次性邀请码">
+      <p>15 分钟内有效，仅限一个账号使用。配对成功后双方均可切换角色。</p>
+      <button type="button" class="text" id="revoke">作废邀请码</button>`,
+    "复制邀请码", () => copyText($("invite-code"), "已复制邀请码"));
+    $("invite-code").value = code;
+    $("revoke").onclick = cancelInvite;
     return false;
   });
 }
 
-function connectOwner() {
-  dialog("小香菇 · 接入原月历", `
-    <p>先在原设备选择小香菇，进入「双人同步 → 添加我的设备」。没有配对时，先点「邀请小柠檬」创建月历。</p>
-    <label>设备密文<textarea id="device-packet" rows="3" autocomplete="off" spellcheck="false"
-      placeholder="请粘贴自己原设备生成的密文"></textarea></label>
-    <label>解锁码<input id="unlock-pin" type="password" maxlength="19" autocomplete="off" placeholder="原设备上的 16 位解锁码"></label>
-    <p>仅接入已同步的内容，不转移私人备注，也不会覆盖本机已有月历。</p>`, "接入月历", async () => {
-    const form = $("form").onsubmit;
-    const pair = await unlockDevicePacket($("device-packet").value, $("unlock-pin").value);
-    if (!modal.open || $("form").onsubmit !== form) return false;
-    CalendarStore.connectOwner(pair);
-    enter("mushroom");
+async function cancelInvite() {
+  try {
+    await account.api({ op: "cancel" });
+    clearDialog();
+    toast("邀请码已作废");
+  } catch (error) { $("warning").textContent = explain(error); }
+}
+
+function confirmUnlink(peer) {
+  dialog("解除绑定后无法恢复", `
+    <p>将与 <b id="unlink-name"></b> 解除双向绑定，双方将立即失去对方月历的访问权限。</p>
+    <p class="destructive">这段关系中的所有点赞和评论将永久删除。重新绑定也不会恢复。</p>
+    <p>双方各自保留自己的睡眠记录、私人备注和自己写的共享留言。已保存到应用外的内容无法追回。</p>
+    <label>输入「解除绑定」确认<input id="unlink-text" autocomplete="off" placeholder="解除绑定"></label>`,
+  "确定解除", async () => {
+    if ($("unlink-text").value !== "解除绑定") throw new Error("请输入完整的「解除绑定」。");
+    await account.unlink(peer.bond, $("unlink-text").value);
+    chooseRole();
+    toast("已解除绑定，自己的月历已保留。");
   });
+  $("unlink-name").textContent = peer.name;
+  $("save").classList.add("danger");
+  $("save").disabled = true;
+  $("unlink-text").oninput = () => { $("save").disabled = $("unlink-text").value !== "解除绑定"; };
 }
 
 function sharing() {
-  if (store.role === "lemon") {
-    if (!store.pair) {
-      dialog("如何同步", "<p>请小香菇点「邀请小柠檬」，把链接私发给你。回到首页选「粘贴小柠檬邀请」即可加入。</p><p>加入前的本地评论不会自动发给对方。</p>", "");
-    } else {
-      dialog("双人同步", "<p>已连接小香菇的月历。你可以查看睡眠时间、点赞和评论，不能修改打卡或查看私人备注。</p><p>记录和评论通过 MantleDB 加密同步。离线修改会保存在本机，恢复连接后自动重试。</p>", "立即同步", synchronize);
-    }
-  } else if (!store.pair) {
-    const owner = store;
-    dialog("邀请小柠檬", `
-      <p>创建后，已有和今后的打卡、睡眠时间、标为「小柠檬可见」的留言、点赞和评论会加密后通过 MantleDB 同步。私人备注只留在本机。</p>
-      <p>拿到邀请链接的人可以查看月历和评论，不能改打卡。请只私发给小柠檬。</p>
-      <p>清除网站或应用数据会丢失本机记录和写入权限。换设备前请先在「双人同步」中添加新设备。</p>`, "创建邀请链接", async () => {
-      $("save").textContent = "正在创建…";
-      try {
-        await owner.invite();
-      } catch {
-        $("save").textContent = "重新创建";
-        throw new Error("创建失败，记录仍保存在本机。请检查网络后重试。");
-      }
-      if (store === owner) {
-        draw();
-        synchronize();
-        if (modal.open) sharing();
-      }
-      return false;
-    });
-  } else {
-    dialog("双人同步", `
-      <p>把链接私发给小柠檬。电脑上打开链接并选择「小柠檬」，或在安卓 App 首页点「粘贴小柠檬邀请」。</p>
-      <input id="share-link" readonly aria-label="小柠檬专属邀请链接">
-      <p>请勿公开此链接。它不含你的打卡写入权限或私人备注。</p>
-      <div class="device-options">
-        <button id="retry" type="button">立即同步</button>
-        <button id="new-device" type="button">添加我的设备</button>
-      </div>`, "复制邀请链接", () => copyText($("share-link"), "邀请链接已复制"));
-    $("share-link").value = inviteLink(store.pair);
-    $("retry").onclick = () => { modal.close(); synchronize(); };
-    $("new-device").onclick = addDevice;
+  const peer = account.partner;
+  if (peer) {
+    dialog("管理绑定", `
+      <p>你的伙伴：<b id="peer-name"></b></p>
+      <p>小香菇记录自己的睡眠；小柠檬查看并评论对方的月历。换设备时登录同一个账号即可。</p>
+      <div class="device-options"><button type="button" id="unlink" class="destructive">解除绑定</button></div>`,
+    "立即同步", synchronize);
+    $("peer-name").textContent = peer.name;
+    $("unlink").onclick = () => confirmUnlink(peer);
+    return;
   }
+  dialog("绑定一位伙伴", sharingNotice + `
+    <div class="device-options">
+      <button type="button" id="generate">生成我的邀请码</button>
+      <button type="button" id="revoke">作废旧码</button>
+    </div>
+    <label>已有对方的邀请码？<input id="invitation" autocomplete="off" spellcheck="false" placeholder="粘贴对方的 24 位邀请码"></label>`,
+  "查看邀请人", async () => {
+    const form = $("form").onsubmit;
+    const code = $("invitation").value;
+    const inviter = await account.preview(code);
+    if (!modal.open || form !== $("form").onsubmit) return false;
+    dialog("确认双向绑定", `<p>与 <b id="inviter-name"></b> 绑定，互相监督早睡？</p>` + sharingNotice,
+      "确认绑定", async () => {
+        await account.join(code, inviter.id);
+        chooseRole();
+        toast("绑定成功，选择小柠檬即可查看对方。");
+      });
+    $("inviter-name").textContent = inviter.name;
+    return false;
+  });
+  $("generate").onclick = issueInvite;
+  $("revoke").onclick = cancelInvite;
 }
 
 async function report() {
@@ -467,8 +577,15 @@ async function report() {
 
 $("mushroom").onclick = () => enter("mushroom");
 $("lemon").onclick = () => enter("lemon");
-$("join-lemon").onclick = pasteInvite;
-$("link-owner").onclick = connectOwner;
+$("pair").onclick = sharing;
+$("import-old").onclick = offerImport;
+$("logout").onclick = () => {
+  dialog("退出当前账号", "<p>只退出本机，不会解除绑定。未同步的记录将在下次登录同一账号后继续同步。</p>",
+    "退出登录", async () => {
+      try { await account.logout(); showLogin(); }
+      catch { showLogin("已退出本机，服务端暂未确认注销。"); }
+    });
+};
 $("switch").onclick = chooseRole;
 $("prev").onclick = () => select(shiftMonth(selected, -1));
 $("next").onclick = () => select(shiftMonth(selected, 1));
@@ -495,21 +612,46 @@ modal.addEventListener("close", () => {
   }
 });
 window.addEventListener("storage", e => {
-  if (e.key?.startsWith("sleep-plan:") && store) draw();
+  if (e.key === loginSlot || e.key === null) resume();
+  else if (store && e.key === account.slot) draw();
 });
 window.addEventListener("online", synchronize);
-window.addEventListener("hashchange", () => {
-  if (location.hash.startsWith("#join=")) { modal.close(); chooseRole(); }
-});
+function hidePartner() {
+  if (!account) return;
+  account.clearRemote();
+  if (store?.role === "lemon" || $("messages") || $("unlink-text") || $("peer-name")) clearDialog();
+  if (store) {
+    draw();
+    if (store.role === "lemon") $("sync").textContent = "重新联网后查看";
+  }
+  lastSync = 0;
+}
+window.addEventListener("offline", hidePartner);
+window.addEventListener("pagehide", hidePartner);
 function refresh() {
-  if (!store || document.hidden) return;
-  if (today !== localDay() && !modal.open) {
+  if (!account || document.hidden) return;
+  if (store && today !== localDay() && !modal.open) {
     today = localDay();
     draw();
   }
-  if (Date.now() - lastSync > 15000 && !syncTask) synchronize();
+  if (Date.now() - lastSync > 15000) synchronize();
 }
 window.addEventListener("focus", refresh);
-document.addEventListener("visibilitychange", refresh);
+window.addEventListener("pageshow", refresh);
+document.addEventListener("visibilitychange", () => document.hidden ? hidePartner() : refresh());
 setInterval(refresh, 20000);
-chooseRole();
+function resume() {
+  resetView();
+  try {
+    account = Account.resume();
+    if (!account) return showLogin();
+    chooseRole();
+    $("hint").textContent = `${account.name} · 正在确认绑定状态…`;
+    $("lemon").disabled = $("pair").disabled = true;
+  } catch { showLogin("无法读取本机登录信息。请检查存储权限。"); }
+}
+if (location.hash.startsWith("#join=")) {
+  history.replaceState(null, "", location.pathname);
+  window.addEventListener("load", () => toast("旧版邀请不能用于账号版，请使用新邀请码。"), { once: true });
+}
+resume();
