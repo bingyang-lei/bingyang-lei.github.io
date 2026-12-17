@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://mantledb.sh; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://www.haodilei.top https://*.workers.dev https://sleep-api.haodilei.top http://127.0.0.1:8787; base-uri 'none'; object-src 'none'; form-action 'none'">
   <title>小香菇早睡计划</title>
   <link rel="icon" href="mushroom.svg">
-  <link rel="stylesheet" href="style.css?v=3">
-  <script type="module" src="app.js?v=3"></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script type="module" src="app.js?v=4"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -37,24 +37,37 @@
       </button>
     </header>
 
-    <section id="welcome" aria-labelledby="choose">
+    <section id="auth" aria-labelledby="auth-title">
+      <h2 id="auth-title">登录早睡计划</h2>
+      <form id="login-form">
+        <label>账号<input id="username" autocomplete="username" maxlength="24" required placeholder="中文、字母、数字、短横线或下划线"></label>
+        <label>密码<input id="password" autocomplete="current-password" type="password" minlength="6" maxlength="128" required placeholder="至少 6 个字符，可以只用数字"></label>
+        <label id="repeat-label" hidden>确认密码<input id="repeat" autocomplete="new-password" type="password" minlength="6" maxlength="128" placeholder="再次输入密码"></label>
+        <p id="auth-hint">在此设备保持登录。使用公共电脑时请在离开前退出。</p>
+        <p id="auth-error" role="alert"></p>
+        <button id="login" class="primary">登录</button>
+        <button type="button" id="register" class="text">没有账号？注册</button>
+      </form>
+      <noscript>请开启 JavaScript 后使用月历。</noscript>
+    </section>
+    <section id="welcome" aria-labelledby="choose" hidden>
       <h2 id="choose"><svg><use href="#star"/></svg>选择你的角色<svg><use href="#star"/></svg></h2>
       <div class="roles">
         <button id="lemon">
           <img src="lemon.svg" alt="" width="138" height="126">
-          <strong>小柠檬</strong><span>监督者</span><small>查看日历，留言鼓励</small>
+          <strong>小柠檬</strong><span>监督者</span><small id="lemon-hint">绑定后查看对方月历</small>
         </button>
         <button id="mushroom">
           <img src="mushroom.svg" alt="" width="138" height="126">
-          <strong>小香菇</strong><span>被监督者</span><small>登记每天的睡觉时间</small>
+          <strong>小香菇</strong><span>记录者</span><small>记录自己的睡眠</small>
         </button>
       </div>
-      <p id="hint">在不同电脑上使用？小香菇进入月历后可以邀请小柠檬。</p>
+      <p id="hint" role="status"></p>
       <div id="connect">
-        <button id="join-lemon">粘贴小柠檬邀请</button>
-        <button id="link-owner">接入小香菇原月历</button>
+        <button id="pair">绑定伙伴</button>
+        <button id="import-old" hidden>导入旧记录</button>
+        <button id="logout">退出登录</button>
       </div>
-      <noscript>请开启 JavaScript 后使用月历。</noscript>
     </section>
 
     <section id="plan" hidden aria-label="睡眠月历">
