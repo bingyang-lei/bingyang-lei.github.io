@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 136">
+  <defs>
+    <linearGradient id="rind" x1=".24" x2=".5" y2=".95">
+      <stop stop-color="#fff592"/><stop offset=".58" stop-color="#ffdc53"/><stop offset="1" stop-color="#ffb534"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1=".1" x2=".8" y2="1">
+      <stop stop-color="#a3df75"/><stop offset="1" stop-color="#41aa79"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="76" cy="122" rx="40" ry="6" fill="#f7e5a5"/>
+  <path fill="#f7bb4c" d="M132 22Q133 32 141 33Q133 34 132 44Q131 34 123 33Q131 32 132 22M16 50Q17 56 22 57Q17 58 16 64Q15 58 10 57Q15 56 16 50"/>
+  <path fill="#a3d888" d="M130 94Q131 101 137 102Q131 103 130 110Q129 103 123 102Q129 101 130 94"/>
+  <g transform="rotate(7 75 76)">
+    <path d="M68 40Q58 14 35 19Q38 37 68 40" fill="#8dd378"/>
+    <path d="M65 41Q59 9 101 7C107 23 91 42 65 41" fill="url(#leaf)"/>
+    <path d="M65 41Q71 26 89 17" fill="none" stroke="#399769" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M24 71C29 48 53 31 80 34C102 35 119 47 125 68C127 75 137 77 135 85C133 93 126 93 122 98C108 119 85 124 60 118C40 114 28 102 24 89C20 82 13 83 14 76C15 72 20 70 24 71" fill="url(#rind)"/>
+    <g fill="#fff8ce"><ellipse cx="46" cy="54" rx="11" ry="4.1" transform="rotate(-35 46 54)"/><circle cx="61" cy="45" r="3.2"/></g>
+    <g fill="#ed9924" opacity=".7"><circle cx="104" cy="95" r="2"/><circle cx="109" cy="90" r="1.4"/><circle cx="112" cy="96" r="1.6"/></g>
+    <g fill="#5e3647"><ellipse cx="57" cy="76" rx="3" ry="4.8"/><ellipse cx="91" cy="76" rx="3" ry="4.8"/></g>
+    <path d="M68.5 82Q74 89.5 79.5 82" fill="none" stroke="#5e3647" stroke-width="2.8" stroke-linecap="round"/>
+    <g fill="#ff9872"><ellipse cx="48" cy="84" rx="7" ry="4"/><ellipse cx="100" cy="84" rx="7" ry="4"/></g>
+  </g>
+</svg>

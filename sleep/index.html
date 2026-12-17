@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://mantledb.sh; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>小香菇早睡计划</title>
+  <link rel="icon" href="mushroom.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.7"/><path d="M12 6v6l4 2.5"/></symbol>
+    <symbol id="write" viewBox="0 0 24 24"><path d="M14 3H5Q3 3 3 5V19Q3 21 5 21H19Q21 21 21 19V10 M9 15L10 11 19 2 22 5 13 14 9 15ZM17 4L20 7"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M14 2.3A9.8 9.8 0 1 0 21.7 15A9.3 9.3 0 0 1 14 2.3Z"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="M4 12l5.5 5.5L20 6.5" stroke-width="3"/></symbol>
+    <symbol id="heart" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 21S1 14.9 1 7.8C1 2 8 .1 12 5.3 16 .1 23 2 23 7.8 23 14.9 12 21 12 21Z"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="swap" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
+    <symbol id="star" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 0Q13.4 10.6 22 12Q13.4 13.4 12 24Q10.6 13.4 2 12Q10.6 10.6 12 0"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5"/></symbol>
+  </svg>
+
+  <main id="window">
+    <header>
+      <h1><img src="night.png" alt="小香菇早睡计划 · 每晚 00:30 前入睡" width="488" height="152"></h1>
+      <button id="switch" title="切换角色" aria-label="切换角色" hidden>
+        <span id="identity"></span><svg><use href="#swap"/></svg>
+      </button>
+    </header>
+
+    <section id="welcome" aria-labelledby="choose">
+      <h2 id="choose"><svg><use href="#star"/></svg>选择你的角色<svg><use href="#star"/></svg></h2>
+      <div class="roles">
+        <button id="lemon">
+          <img src="lemon.svg" alt="" width="138" height="126">
+          <strong>小柠檬</strong><span>监督者</span><small>查看日历，留言鼓励</small>
+        </button>
+        <button id="mushroom">
+          <img src="mushroom.svg" alt="" width="138" height="126">
+          <strong>小香菇</strong><span>被监督者</span><small>登记每天的睡觉时间</small>
+        </button>
+      </div>
+      <p id="hint">在不同电脑上使用？小香菇进入月历后可以邀请小柠檬。</p>
+      <noscript>请开启 JavaScript 后使用月历。</noscript>
+    </section>
+
+    <section id="plan" hidden aria-label="睡眠月历">
+      <nav>
+        <h2 id="month"></h2>
+        <button id="prev" class="arrow" aria-label="上个月"><svg><use href="#left"/></svg></button>
+        <button id="next" class="arrow" aria-label="下个月"><svg><use href="#right"/></svg></button>
+        <button id="report">复制月报</button>
+        <button id="yesterday">回到昨晚</button>
+      </nav>
+      <div id="stats">
+        <span><i class="early"></i>早睡<b>0</b></span>
+        <span><i class="middle"></i>稍晚<b>0</b></span>
+        <span><i class="late"></i>很晚<b>0</b></span>
+        <span title="早睡晚数 ÷ 已记录晚数">达标率<b>—</b></span>
+      </div>
+      <div class="week" aria-hidden="true">
+        <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+      </div>
+      <div id="days" aria-labelledby="month"></div>
+      <section id="detail" aria-labelledby="date">
+        <div class="line">
+          <h3 id="date"></h3>
+          <button id="clear" class="text">清除打卡</button>
+          <span id="state"></span>
+        </div>
+        <div id="choices" aria-label="快速打卡">
+          <button class="early"><svg><use href="#check"/></svg>00:30 前</button>
+          <button class="middle"><svg><use href="#moon"/></svg>00:30–01:00</button>
+          <button class="late"><svg><use href="#clock"/></svg>01:00 后</button>
+        </div>
+        <button class="strip" id="time">
+          <svg><use href="#clock"/></svg>睡眠时间<span></span><svg><use href="#right"/></svg>
+        </button>
+        <button class="strip" id="note">
+          <svg><use href="#write"/></svg>特殊备注<span></span><svg><use href="#right"/></svg>
+        </button>
+        <button class="strip" id="comment">
+          <svg><use href="#write"/></svg>我的评论<span></span><svg><use href="#right"/></svg>
+        </button>
+        <footer>
+          <button id="share"></button>
+          <span id="sync" role="status"></span>
+          <button id="feedback"><svg><use href="#heart"/></svg><span></span></button>
+        </footer>
+      </section>
+    </section>
+
+    <dialog id="modal" aria-labelledby="dialog-title">
+      <div class="line">
+        <h3 id="dialog-title"></h3>
+        <button class="arrow" id="dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button>
+      </div>
+      <form id="form">
+        <div id="content"></div>
+        <p id="warning" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="cancel">取消</button>
+          <button class="primary" id="save">保存</button>
+        </div>
+      </form>
+    </dialog>
+    <output id="toast" role="status" hidden></output>
+  </main>
+</body>
+</html>
