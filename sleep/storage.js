@@ -19,7 +19,9 @@ function write(key, value) {
 // Never put either user's keys into the site build or a URL query.
 // The invitation carries only the comment write capability, not the sleep write key.
 export function inviteLink(pair) {
-  const url = new URL(location.pathname, location.origin);
+  const url = location.hostname === "appassets.androidplatform.net"
+    ? new URL("https://www.haodilei.top/sleep/")
+    : new URL(location.pathname, location.origin);
   url.hash = `join=${[pair.sleep, pair.feedback, pair.secret, pair.feedbackKey].join(".")}`;
   return url.href;
 }
@@ -94,6 +96,17 @@ function valid(channel, value) {
 }
 
 export class CalendarStore {
+  static connectOwner(pair) {
+    const owner = new CalendarStore("mushroom");
+    if (owner.pair?.sleep === pair.sleep) return;
+    if (owner.pair) throw new Error("这台设备已绑定另一份月历，不会覆盖。");
+    const local = owner.data();
+    if (["sleep", "feedback", "sharedNotes", "notes", "pending"].some(field => Object.keys(local[field]).length)) {
+      throw new Error("本机已有小香菇记录，为避免覆盖，请在尚未开始打卡的新设备上连接。");
+    }
+    write("pair", pair);
+  }
+
   constructor(role, invitation) {
     this.role = role;
     const own = read("pair", null);
@@ -127,7 +140,18 @@ export class CalendarStore {
       if (value === null) delete data[channel][day];
       else data[channel][day] = value;
     }
-    if (sync) data.pending[`${this.channel}/${day}`] = crypto.randomUUID();
+    if (sync) {
+      const name = `${this.channel}/${day}`;
+      if (this.channel === "sleep") {
+        // A second device may have changed the other field since our last refresh.
+        // No field mask means both fields, including pending uploads from v2.
+        data.changed ??= {};
+        const field = channel === "notes" ? "sharedNotes" : "sleep";
+        if (!data.pending[name]) data.changed[day] = field;
+        else if (data.changed[day] !== field) delete data.changed[day];
+      }
+      data.pending[name] = crypto.randomUUID();
+    }
     write(this.scope, data);
     return sync;
   }
@@ -160,11 +184,14 @@ export class CalendarStore {
     for (const name of changes) {
       const day = name.split("/")[1];
       const suffix = day.slice(-2);
-      body[suffix] = await seal(key, `${id}/${day}`, snapshot[channel][day] ?? null);
+      const changed = channel === "sleep" && snapshot.changed?.[day];
+      if (changed !== "sharedNotes") {
+        body[suffix] = await seal(key, `${id}/${day}`, snapshot[channel][day] ?? null);
+      }
       // Separate fields let older clients ignore messages and keep check-ins independent.
       // An encrypted null withdraws an earlier message from the other browser's cache.
       const field = `note-${suffix}`;
-      if (channel === "sleep" && (snapshot.sharedNotes[day] || existing?.[field])) {
+      if (channel === "sleep" && changed !== "sleep" && (changed || snapshot.sharedNotes[day] || existing?.[field])) {
         body[field] = await seal(key, `${id}/note-${day}`, snapshot.sharedNotes[day] ?? null);
       }
     }
@@ -173,7 +200,10 @@ export class CalendarStore {
     await request(`visibility/${path}`, "PUT", writeKey, { public_read: true });
     const current = this.data();
     for (const name of changes) {
-      if (snapshot.pending[name] === current.pending[name]) delete current.pending[name];
+      if (snapshot.pending[name] === current.pending[name]) {
+        delete current.pending[name];
+        if (channel === "sleep" && current.changed) delete current.changed[name.split("/")[1]];
+      }
     }
     write(this.scope, current);
   }
